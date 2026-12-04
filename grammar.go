@@ -27,7 +27,7 @@ import "github.com/odvcencio/gotreesitter/grammargen"
 //	metadata_block    → "{" pair* "}"
 //	pair              → IDENT ":" value
 //	value             → STRING | NUMBER | IDENT | list
-//	list              → "[" value ("," value)* "]"
+//	list              → "[" (value ("," value)* ","?)? "]"
 //	boundary_decl     → "boundary" boundary_kind STRING override_annotation?
 //	                    metadata_block? boundary_block
 //	boundary_kind     → "trust" | "network" | "deployment" | "team" | "group"
@@ -36,7 +36,7 @@ import "github.com/odvcencio/gotreesitter/grammargen"
 //	                    override_annotation? (":" edge_kind STRING?)? metadata_block?
 //	qualified_ident   → IDENT "." IDENT
 //	override_annotation → "@override" override_args?
-//	override_args     → "(" ("except" ":")? (IDENT ("," IDENT)*)? ")"
+//	override_args     → "(" ("except" ":")? (IDENT ("," IDENT)* ","?)? ")"
 //	arrow             → "->" | "<-" | "<->"
 //	edge_kind         → "calls" | "reads" | "writes" | "publishes"
 //	                  | "subscribes" | "depends_on" | "flow"
@@ -53,7 +53,7 @@ import "github.com/odvcencio/gotreesitter/grammargen"
 //	layout_block      → "{" layout_pair* "}"
 //	layout_pair       → IDENT ":" layout_value
 //	layout_value      → STRING | NUMBER | IDENT | pin_map
-//	pin_map           → "{" pin_pair ("," pin_pair)* "}"
+//	pin_map           → "{" (pin_pair ("," pin_pair)* ","?)? "}"
 //	pin_pair          → STRING ":" IDENT
 //	budget_decl       → "budget" budget_block
 //	budget_block      → "{" budget_pair* "}"
@@ -64,6 +64,11 @@ import "github.com/odvcencio/gotreesitter/grammargen"
 // authored.
 func SirenaGrammar() *grammargen.Grammar {
 	g := grammargen.NewGrammar("sirena")
+
+	// A nonempty comma-delimited list can have a final comma.
+	trailingCommaList := func(item string) *grammargen.Rule {
+		return grammargen.Seq(grammargen.CommaSep1(grammargen.Sym(item)), grammargen.Optional(grammargen.Str(",")))
+	}
 
 	// source_file → (import_decl | element_decl | boundary_decl | edge_decl | view_decl)*
 	//
@@ -325,7 +330,7 @@ func SirenaGrammar() *grammargen.Grammar {
 	// The list is non-empty by construction (CommaSep1). The Optional()
 	// wrapper around the `fields` field on override_args is what makes the
 	// entire list optional inside the parens.
-	g.Define("override_field_list", grammargen.CommaSep1(grammargen.Sym("identifier")))
+	g.Define("override_field_list", trailingCommaList("identifier"))
 
 	// metadata_block → "{" pair* "}"
 	g.Define("metadata_block", grammargen.Seq(
@@ -354,7 +359,7 @@ func SirenaGrammar() *grammargen.Grammar {
 	// list → "[" value ("," value)* "]"
 	g.Define("list", grammargen.Seq(
 		grammargen.Str("["),
-		grammargen.Optional(grammargen.CommaSep1(grammargen.Sym("_value"))),
+		grammargen.Optional(trailingCommaList("_value")),
 		grammargen.Str("]"),
 	))
 
@@ -430,6 +435,7 @@ func SirenaGrammar() *grammargen.Grammar {
 				grammargen.Optional(grammargen.Str(",")),
 				grammargen.Sym("_selector"),
 			)),
+			grammargen.Optional(grammargen.Str(",")),
 		)),
 		grammargen.Str("]"),
 	))
@@ -509,7 +515,7 @@ func SirenaGrammar() *grammargen.Grammar {
 	// pin_map → "{" pin_pair ("," pin_pair)* "}"
 	g.Define("pin_map", grammargen.Seq(
 		grammargen.Str("{"),
-		grammargen.Optional(grammargen.CommaSep1(grammargen.Sym("pin_pair"))),
+		grammargen.Optional(trailingCommaList("pin_pair")),
 		grammargen.Str("}"),
 	))
 
