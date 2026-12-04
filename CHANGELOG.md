@@ -4,6 +4,11 @@ All notable changes to sirena will be documented in this file.
 
 ## Unreleased
 
+## v0.7.1 — 2026-12-04
+
+- Accept trailing commas in metadata, override, selector, and layout pin lists.
+- Report source ranges for syntax errors and recover later declarations when possible.
+
 ## v0.6.1 — 2026-10-01
 
 - Keep class and ER storyboard cards wide and tall enough for every authored state.

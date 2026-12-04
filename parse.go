@@ -1,6 +1,7 @@
 package sirena
 
 import (
+	"bytes"
 	_ "embed"
 	"fmt"
 	"strconv"
@@ -74,6 +75,9 @@ func MustParse(src []byte) *Document {
 // Document.Diagnostics surfaces the entry alongside any structural
 // Validate findings so callers see one unified slice.
 //
+// Recoverable syntax errors are reported through Document.Diagnostics,
+// with intact declarations available in the returned document.
+//
 // Parse understands the full v0.1 grammar: imports, element / boundary /
 // edge declarations with optional metadata blocks and `@override`
 // annotations, qualified identifier references on edge endpoints, and
@@ -116,7 +120,136 @@ func Parse(src []byte) (doc *Document, err error) {
 		return &Document{Range: Range{Start: 0, End: len(src)}}, nil
 	}
 
-	return lowerDocument(root, lang, src), nil
+	var recovered Diagnostic
+	if repaired, finding := recoverDeclarationTail(root, lang, pool, src); repaired != nil {
+		defer repaired.Release()
+		root, recovered = repaired.RootNode(), finding
+	}
+	doc = lowerDocument(root, lang, src)
+	if recovered.Code != "" {
+		doc.Range.Start = min(doc.Range.Start, recovered.Range.Start)
+		doc.parseDiagnostics = append(doc.parseDiagnostics, recovered)
+	}
+	doc.parseDiagnostics = appendSyntaxDiagnostics(doc.parseDiagnostics, root, lang)
+	return doc, nil
+}
+
+// A broad ERROR node can absorb later declarations. Reparse once from a
+// column-zero declaration start outside braces or quotes, using equal-width
+// padding so all recovered nodes still index the original source.
+func recoverDeclarationTail(root *gotreesitter.Node, lang *gotreesitter.Language, pool *gotreesitter.ParserPool, src []byte) (*gotreesitter.Tree, Diagnostic) {
+	if !root.HasErrorOrMissing() {
+		return nil, Diagnostic{}
+	}
+	for _, child := range root.Children() {
+		if !child.IsError() {
+			continue
+		}
+		start, end := int(child.StartByte()), int(child.EndByte())
+		restart := declarationRestart(src, start, end)
+		if restart < 0 {
+			continue
+		}
+		masked := bytes.Clone(src)
+		for i := start; i < restart; i++ {
+			if masked[i] != '\n' && masked[i] != '\r' {
+				masked[i] = ' '
+			}
+		}
+		tree, err := pool.Parse(masked)
+		if tree == nil {
+			return nil, Diagnostic{}
+		}
+		if err == nil && !tree.ParseStoppedEarly() {
+			for _, declaration := range tree.RootNode().Children() {
+				if declaration.StartByte() == uint32(restart) && !declaration.HasErrorOrMissing() &&
+					isTopLevelDeclaration(declaration.Type(lang)) {
+					return tree, Diagnostic{
+						Code:     "SIR-PARSE-RECOVERABLE",
+						Severity: SeverityError,
+						Message:  "unexpected syntax before the next declaration",
+						Range:    Range{Start: start, End: restart},
+					}
+				}
+			}
+		}
+		tree.Release()
+		return nil, Diagnostic{}
+	}
+	return nil, Diagnostic{}
+}
+
+func isTopLevelDeclaration(kind string) bool {
+	switch kind {
+	case "import_decl", "element_decl", "boundary_decl", "edge_decl", "view_decl":
+		return true
+	default:
+		return false
+	}
+}
+
+func declarationRestart(src []byte, start, end int) int {
+	inString := false
+	depth := 0
+	for i := start; i < end; i++ {
+		switch src[i] {
+		case '\n':
+			inString = false
+			if depth == 0 && i+1 < end && startsDeclaration(src[i+1:end]) {
+				return i + 1
+			}
+		case '"':
+			inString = !inString
+		case '\\':
+			if inString && i+1 < end && src[i+1] != '\n' {
+				i++
+			}
+		case '{':
+			if !inString {
+				depth++
+			}
+		case '}':
+			if !inString && depth > 0 {
+				depth--
+			}
+		}
+	}
+	return -1
+}
+
+func startsDeclaration(source []byte) bool {
+	end := bytes.IndexAny(source, " \t\r\n")
+	if end < 0 {
+		return false
+	}
+	switch string(source[:end]) {
+	case "service", "database", "queue", "cache", "job", "external", "client", "gateway", "node", "boundary", "view", "import":
+		return true
+	default:
+		return false
+	}
+}
+
+func appendSyntaxDiagnostics(out []Diagnostic, node *gotreesitter.Node, lang *gotreesitter.Language) []Diagnostic {
+	if !node.HasErrorOrMissing() {
+		return out
+	}
+	if node.IsError() || node.IsMissing() {
+		message := "unexpected syntax"
+		if node.IsMissing() {
+			message = fmt.Sprintf("expected %q", node.Type(lang))
+		}
+		return append(out, Diagnostic{
+			Code:     "SIR-PARSE-RECOVERABLE",
+			Severity: SeverityError,
+			Message:  message,
+			Range:    Range{Start: int(node.StartByte()), End: int(node.EndByte())},
+		})
+	}
+	for _, child := range node.Children() {
+		out = appendSyntaxDiagnostics(out, child, lang)
+	}
+	return out
 }
 
 // lowerDocument walks the CST root (which corresponds to source_file in
