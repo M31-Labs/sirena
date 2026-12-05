@@ -581,20 +581,8 @@ func SirenaGrammar() *grammargen.Grammar {
 	// string → double-quoted string literal with simple backslash escapes.
 	g.Define("string", grammargen.Token(grammargen.Pat(`"(?:\\.|[^"\\\n])*"`)))
 
-	// number → optional sign, integer, optional fraction, optional exponent.
-	g.Define("number", grammargen.Token(grammargen.Seq(
-		grammargen.Optional(grammargen.Str("-")),
-		grammargen.Choice(
-			grammargen.Str("0"),
-			grammargen.Seq(grammargen.Pat(`[1-9]`), grammargen.Repeat(grammargen.Pat(`[0-9]`))),
-		),
-		grammargen.Optional(grammargen.Seq(grammargen.Str("."), grammargen.Repeat1(grammargen.Pat(`[0-9]`)))),
-		grammargen.Optional(grammargen.Seq(
-			grammargen.Pat(`[eE]`),
-			grammargen.Optional(grammargen.Pat(`[+\-]`)),
-			grammargen.Repeat1(grammargen.Pat(`[0-9]`)),
-		)),
-	)))
+	// A decimal fraction can omit the zero before the point.
+	g.Define("number", grammargen.Token(grammargen.Pat(`-?((0|[1-9][0-9]*)(\.[0-9]+)?|\.[0-9]+)([eE][+-]?[0-9]+)?`)))
 
 	// Extras: any whitespace, including newlines. Sirena is not line-oriented
 	// at this stage; element declarations may span lines inside a block.

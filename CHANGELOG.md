@@ -4,6 +4,10 @@ All notable changes to sirena will be documented in this file.
 
 ## Unreleased
 
+## v0.7.2 — 2026-12-04
+
+- Accept fractions such as `.5` in diagram metadata and layout values.
+
 ## v0.7.1 — 2026-12-04
 
 - Accept trailing commas in metadata, override, selector, and layout pin lists.
